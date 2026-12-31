@@ -31,6 +31,19 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.LayoutDirection
 import kotlin.random.Random
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.zIndex
 
 private val Ink = Color(0xFF090B10)
 private val Panel = Color(0xFF151922)
@@ -40,7 +53,7 @@ private val Red = Color(0xFFB63D45)
 private val Green = Color(0xFF3D9B70)
 private val Cream = Color(0xFFF1E9D9)
 private val Muted = Color(0xFF9AA3B1)
-private val CardYellow = Color(0xFFF2C94C)
+private val Lalezar = FontFamily(Font(R.font.lalezar))
 
 private data class Role(val title: String, val team: String, val description: String)
 private data class Player(val name: String, val role: Role)
@@ -93,6 +106,7 @@ private fun CartelApp() {
     var skippedRound by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf("") }
     var winner by remember { mutableStateOf("") }
+    var order by remember { mutableStateOf(List(8) { it }) }
     var beforeShot by remember { mutableStateOf("receiver") }
 
     val currentMission = missions.getOrNull(missionIndex)
@@ -148,15 +162,13 @@ private fun CartelApp() {
             onPrimary = Ink, onSecondary = Cream, onBackground = Cream, onSurface = Cream
         )
     ) {
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(listOf(Color(0xFF241A10), Ink, Color(0xFF050403)))
-            )
-        ) {
-            Column(Modifier.fillMaxSize().padding(18.dp)) {
+        ProvideTextStyle(TextStyle(fontFamily = Lalezar, shadow = Shadow(Color.Black, Offset(0f, 3f), 6f))) {
+        Box(Modifier.fillMaxSize().background(Ink)) {
+            Image(painterResource(R.drawable.bg), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 14.dp, vertical = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()) {
-                    Image(painterResource(R.drawable.title_banner), "میراث کارتل", Modifier.height(64.dp))
+                    Text("میراث کارتل", color = Gold, fontSize = 34.sp)
                     Column(horizontalAlignment = Alignment.End) {
                         if (page != "home") TextButton(onClick = {
                             page = when (page) {
@@ -209,27 +221,11 @@ private fun CartelApp() {
                     }
                     "setup" -> {
                         Header("فهرست بازیکنان", "نام هر هشت بازیکن را وارد کنید")
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.weight(1f)) {
-                            itemsIndexed(names) { index, name ->
-                                OutlinedTextField(
-                                    value = name, onValueChange = { value -> names = names.toMutableList().also { it[index] = value } },
-                                    label = { Text("بازیکن ${index + 1}") }, placeholder = { Text("نام بازیکن را وارد کنید") }, singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    colors = fieldColors()
-                                )
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                    TextButton(enabled = index > 0, onClick = {
-                                        names = names.toMutableList().also { val t = it[index-1]; it[index-1] = it[index]; it[index] = t }
-                                    }) { Text("↑ جابه‌جایی به بالا", color = Gold) }
-                                    TextButton(enabled = index < 7, onClick = {
-                                        names = names.toMutableList().also { val t = it[index+1]; it[index+1] = it[index]; it[index] = t }
-                                    }) { Text("↓ پایین", color = Gold) }
-                                }
-                            }
-                        }
-                        ActionButton("تخصیص مخفی نقش‌ها", "ASSIGN SECRET ROLES") {
+                        Text("دستهٔ ≡ را نگه دار و بکش بالا یا پایین", color = Gold, fontSize = 15.sp)
+                        DragNames(names, order, { id, v -> names = names.toMutableList().also { it[id] = v } }, { order = it }, Modifier.weight(1f))
+                        ActionButton("تخصیص مخفی نقش‌ها") {
                             val shuffled = roles.shuffled()
-                            players = names.mapIndexed { i, n -> Player(n.ifBlank { "بازیکن ${i + 1}" }, shuffled[i]) }
+                            players = order.mapIndexed { i, id -> Player(names[id].ifBlank { "بازیکن ${id + 1}" }, shuffled[i]) }
                             revealIndex = 0
                             page = "reveal"
                         }
@@ -243,12 +239,12 @@ private fun CartelApp() {
                             Spacer(Modifier.height(14.dp))
                             ActionButton(if (shown) "پنهان کردن نقش" else "نمایش نقش من", outlined = !shown) { shown = !shown }
                             AnimatedVisibility(visible = shown) {
-                                Surface(color = Panel2, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                                    Column(Modifier.padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                        val isCartel = p.role.team == "کارتل"
-                                        Image(painterResource(if (isCartel) R.drawable.logo_cartel else R.drawable.logo_mexico), null, Modifier.size(150.dp))
-                                        Text(p.role.title, color = Cream, fontSize = 32.sp, fontWeight = FontWeight.Black)
-                                        Text(p.role.description, color = Muted, textAlign = TextAlign.Center)
+                                val isCartel = p.role.team == "کارتل"
+                                Framed(if (isCartel) R.drawable.card_cartel else R.drawable.card_mexico, Modifier.fillMaxWidth().padding(top = 12.dp).height(430.dp)) {
+                                    Column(Modifier.padding(horizontal = 44.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Image(painterResource(if (isCartel) R.drawable.logo_cartel else R.drawable.logo_mexico), null, Modifier.size(170.dp))
+                                        Text(p.role.title, color = Gold, fontSize = 34.sp)
+                                        Text(p.role.description, color = Cream, fontSize = 16.sp, textAlign = TextAlign.Center)
                                     }
                                 }
                             }
@@ -267,14 +263,14 @@ private fun CartelApp() {
                         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("عملیات ${missionIndex + 1} از ۶  (تیم ${currentMission?.size ?: 3} نفره)", color = Gold, fontSize = 17.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                         ScoreStrip(cartelPoints, mexicoPoints)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("دیلر: ${dealer?.name ?: "—"}", color = Cream, fontWeight = FontWeight.Bold)
-                            Text("رسیور: ${receiver?.name ?: "—"}", color = Cream, fontWeight = FontWeight.Bold)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Framed(R.drawable.bar_small, Modifier.weight(1f).height(48.dp)) { Text("♛ دیلر: ${dealer?.name ?: "—"}", color = Cream, fontSize = 17.sp, maxLines = 1) }
+                            Framed(R.drawable.bar_small, Modifier.weight(1f).height(48.dp)) { Text("رسیور: ${receiver?.name ?: "—"}", color = Cream, fontSize = 17.sp, maxLines = 1) }
                         }
                         if (!shotUsed && winner.isBlank() && phase != "cards" && phase != "shot") {
-                            Row(Modifier.fillMaxWidth().border(1.dp, Gold, RoundedCornerShape(13.dp)).clickable { beforeShot = phase; phase = "shot" }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Image(painterResource(R.drawable.logo_santos), null, Modifier.size(56.dp), contentScale = ContentScale.Fit)
-                                Text("فرصت شلیک سانتوس", color = Gold, fontSize = 18.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                            Framed(R.drawable.banner_santos, Modifier.fillMaxWidth().height(96.dp).clickable { beforeShot = phase; phase = "shot" }) {
+                                Text("فرصت شلیک سانتوس", color = Gold, fontSize = 23.sp, modifier = Modifier.padding(start = 70.dp))
+                                Image(painterResource(R.drawable.logo_santos), null, Modifier.align(Alignment.CenterStart).padding(start = 8.dp).size(90.dp))
                             }
                         }
                         if (shotUsed && shotMessage.isNotBlank() && phase != "shotResult") Text(shotMessage, color = Muted, fontSize = 12.sp)
@@ -326,18 +322,22 @@ private fun CartelApp() {
                                     Spacer(Modifier.height(18.dp))
                                     val firstIsTheft = remember(idx, cardIndex) { Random.nextBoolean() }
                                     listOf(firstIsTheft, !firstIsTheft).forEach { theft ->
-                                        Surface(color = CardYellow, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp).clickable {
+                                        Framed(R.drawable.frame_yellow, Modifier.fillMaxWidth().padding(bottom = 16.dp).height(130.dp).clickable {
                                             cards = cards + (idx to if (theft) "سرقت" else "موفق")
                                             cardIndex++
                                             if (cardIndex >= missionMembers.size) finishMission()
                                         }) {
-                                            Text(if (theft) "سرقت محموله" else "ارسال موفق", color = if (theft) Color(0xFF9E0B12) else Color(0xFF0B5D2A), fontSize = 22.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 22.dp))
+                                            Text(if (theft) "سرقت محموله" else "ارسال موفق", color = if (theft) Color(0xFF9E0B12) else Color(0xFF0B5D2A), fontSize = 36.sp, style = TextStyle(fontFamily = Lalezar), modifier = Modifier.padding(top = 10.dp))
                                         }
                                     }
                                 }
                             }
                             "result" -> {
-                                Text(statusMessage, color = Gold, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                                val stolen = cards.values.any { it == "سرقت" }
+                                if (!skippedRound) Framed(if (stolen) R.drawable.row_wanted else R.drawable.frame_green, Modifier.fillMaxWidth().height(120.dp)) {
+                                    Text(if (stolen) "☠ سرقت محموله" else "✔ ارسال موفق", color = if (stolen) Color(0xFFFF5A4D) else Color(0xFF8CFF8F), fontSize = 34.sp)
+                                }
+                                Text(statusMessage, color = Gold, fontSize = 19.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                                 Text(if (skippedRound) "این عملیات بدون تشکیل تیم رد شد؛ وضعیت تحت تعقیب تغییری نکرد." else "اعضای این عملیات برای عملیات بعد تحت تعقیب ثبت می‌شوند.", color = Muted, fontSize = 12.sp)
                                 if (winner.isNotBlank()) {
                                     ActionButton("اعلام برنده", "CASE CLOSED") { page = "winner" }
@@ -407,7 +407,7 @@ private fun CartelApp() {
                                 "۴ امتیاز کارتل یا ۳ امتیاز مکزیکی‌ها بازی را تمام می‌کند. سانتوس با شلیک درست به پابلو فوراً برنده می‌شود."
                             )
                             itemsIndexed(ruleLines) { i, line ->
-                                Surface(color = Panel, shape = RoundedCornerShape(12.dp)) {
+                                Surface(color = Panel.copy(alpha = 0.92f), shape = RoundedCornerShape(12.dp), modifier = Modifier.border(1.dp, Gold, RoundedCornerShape(12.dp))) {
                                     Row(Modifier.padding(13.dp), verticalAlignment = Alignment.Top) {
                                         Text("%02d".format(i + 1), color = Gold, fontWeight = FontWeight.Bold)
                                         Spacer(Modifier.width(12.dp))
@@ -421,7 +421,7 @@ private fun CartelApp() {
                     "winner" -> {
                         Spacer(Modifier.height(40.dp))
                         Text("CASE CLOSED", color = Gold, fontSize = 12.sp, letterSpacing = 3.sp)
-                        Text("$winner برنده شد", color = Cream, fontSize = 34.sp, fontWeight = FontWeight.Black)
+                        Framed(R.drawable.banner_santos, Modifier.fillMaxWidth().height(130.dp)) { Text("تیم $winner برنده شد", color = Gold, fontSize = 28.sp) }
                         ScoreStrip(cartelPoints, mexicoPoints)
                         Spacer(Modifier.height(24.dp))
                         ActionButton("شروع بازی جدید", "NEW FILE") { page = "setup" }
@@ -430,6 +430,7 @@ private fun CartelApp() {
                 }
             }
         }
+    }
     }
     }
 }
@@ -446,20 +447,78 @@ private fun Header(title: String, subtitle: String) {
 private fun ScoreStrip(cartel: Int, mexico: Int) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         // RTL: the first child is on the right
-        TeamCard(R.drawable.logo_mexico, "MEXICO", mexico, 3, Color(0xFF0F2A1C), Green, Modifier.weight(1f))
-        TeamCard(R.drawable.logo_cartel, "CARTEL", cartel, 4, Color(0xFF2E1014), Red, Modifier.weight(1f))
+        TeamCard(R.drawable.logo_mexico, "MEXICO", mexico, 3, R.drawable.card_mexico, Modifier.weight(1f))
+        TeamCard(R.drawable.logo_cartel, "CARTEL", cartel, 4, R.drawable.card_cartel, Modifier.weight(1f))
     }
 }
 
 @Composable
-private fun TeamCard(logo: Int, label: String, points: Int, total: Int, bg: Color, edge: Color, modifier: Modifier) {
-    Column(modifier.background(bg, RoundedCornerShape(15.dp)).border(1.dp, Gold, RoundedCornerShape(15.dp)).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Image(painterResource(logo), label, Modifier.size(92.dp))
-        Text(label, color = Cream, fontSize = 13.sp, fontWeight = FontWeight.Black)
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            repeat(total) { i ->
-                Box(Modifier.size(28.dp).border(2.dp, if (i < points) edge else Gold, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
-                    if (i < points) Text("✕", color = Cream, fontSize = 18.sp, fontWeight = FontWeight.Black)
+private fun TeamCard(logo: Int, label: String, points: Int, total: Int, frame: Int, modifier: Modifier) {
+    Framed(frame, modifier.height(210.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(top = 18.dp)) {
+            Image(painterResource(logo), label, Modifier.size(120.dp))
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                repeat(total) { i ->
+                    Framed(R.drawable.score_box, Modifier.size(31.dp)) { if (i < points) Text("✕", color = Color.White, fontSize = 18.sp) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Framed(frame: Int, modifier: Modifier, content: @Composable BoxScope.() -> Unit) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Image(painterResource(frame), null, Modifier.matchParentSize(), contentScale = ContentScale.FillBounds)
+        content()
+    }
+}
+
+@Composable
+private fun DragNames(names: List<String>, order: List<Int>, onName: (Int, String) -> Unit, onOrder: (List<Int>) -> Unit, modifier: Modifier) {
+    var dragging by remember { mutableStateOf<Int?>(null) }
+    var offset by remember { mutableFloatStateOf(0f) }
+    val current by rememberUpdatedState(order)
+    val save by rememberUpdatedState(onOrder)
+    val pitch = with(LocalDensity.current) { 62.dp.toPx() }
+    Column(modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        order.forEachIndexed { position, id ->
+            key(id) {
+                val active = dragging == id
+                Framed(if (active) R.drawable.row_selected else R.drawable.row_normal,
+                    Modifier.fillMaxWidth().height(56.dp).zIndex(if (active) 1f else 0f).graphicsLayer { translationY = if (dragging == id) offset else 0f }.rotate(if (active) -1.5f else 0f)
+                ) {
+                    Row(Modifier.fillMaxSize().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.width(64.dp).fillMaxHeight().pointerInput(id) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { dragging = id; offset = 0f },
+                                onDragEnd = { dragging = null },
+                                onDragCancel = { dragging = null },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    offset += amount.y
+                                    val from = current.indexOf(id)
+                                    val to = if (offset > pitch / 2) from + 1 else if (offset < -pitch / 2) from - 1 else from
+                                    if (to != from && to in current.indices) {
+                                        save(current.toMutableList().also { it.add(to, it.removeAt(from)) })
+                                        offset -= (to - from) * pitch
+                                    }
+                                }
+                            )
+                        }, contentAlignment = Alignment.Center) { Text("≡ ${position + 1}", color = Gold, fontSize = 22.sp) }
+                        BasicTextField(
+                            value = names[id], onValueChange = { onName(id, it) }, singleLine = true, cursorBrush = SolidColor(Gold),
+                            textStyle = TextStyle(color = Cream, fontSize = 20.sp, fontFamily = Lalezar, textAlign = TextAlign.Center),
+                            modifier = Modifier.weight(1f),
+                            decorationBox = { field ->
+                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    if (names[id].isEmpty()) Text("نام بازیکن", color = Muted, fontSize = 18.sp)
+                                    field()
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -471,10 +530,8 @@ private fun PlayerGrid(players: List<Player>, selectable: Set<Int>, wanted: Set<
     var peek by remember { mutableStateOf<Int?>(null) }
     val select by rememberUpdatedState(onSelect)
     val canSelect by rememberUpdatedState(selectable)
-    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        players.indices.chunked(2).forEach { pair ->
-            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                pair.forEach { i ->
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        players.indices.forEach { i ->
                     val player = players[i]
                     val tag = when {
                         peek == i -> player.role.title
@@ -485,10 +542,9 @@ private fun PlayerGrid(players: List<Player>, selectable: Set<Int>, wanted: Set<
                         else -> ""
                     }
                     val tagColor = if (peek == i) { if (player.role.team == "کارتل") Color(0xFFFF7A80) else Color(0xFF6FE0A5) } else if (i in wanted) Red else Gold
-                    Column(
-                        Modifier.weight(1f).height(60.dp)
-                            .background(if (i in wanted) Color(0xFF3A151B) else Panel2, RoundedCornerShape(10.dp))
-                            .border(1.dp, if (i in selectable) Gold else Color.Transparent, RoundedCornerShape(10.dp))
+                    Framed(
+                        if (i in wanted) R.drawable.row_wanted else if (i == dealer || i == receiver || i in selectable) R.drawable.row_selected else R.drawable.row_normal,
+                        Modifier.fillMaxWidth().height(46.dp)
                             .pointerInput(i) {
                                 detectTapGestures(
                                     onTap = { if (i in canSelect) select(i) },
@@ -496,33 +552,20 @@ private fun PlayerGrid(players: List<Player>, selectable: Set<Int>, wanted: Set<
                                     onPress = { tryAwaitRelease(); peek = null }
                                 )
                             },
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
                     ) {
-                        Text(player.name, color = if (i in selectable) Cream else Muted, fontSize = 16.sp, maxLines = 1)
-                        if (tag.isNotEmpty()) Text(tag, color = tagColor, fontSize = 12.sp, fontWeight = FontWeight.Black)
+                        Box(Modifier.align(Alignment.CenterStart).padding(start = 26.dp).size(28.dp).border(1.dp, Gold, CircleShape), contentAlignment = Alignment.Center) {
+                            Text(if (i == dealer) "♛" else player.name.take(1), color = Gold, fontSize = 15.sp)
+                        }
+                        Text(player.name, color = if (i in wanted) Muted else Cream, fontSize = 19.sp, maxLines = 1)
+                        if (tag.isNotEmpty()) Text(tag, color = tagColor, fontSize = 15.sp, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 30.dp))
                     }
-                }
-            }
         }
     }
 }
 
 @Composable
 private fun ActionButton(title: String, subtitle: String = "", outlined: Boolean = false, danger: Boolean = false, onClick: () -> Unit) {
-    val color = if (danger) Red else Gold
-    Surface(
-        color = if (outlined) Color.Transparent else color,
-        shape = RoundedCornerShape(13.dp),
-        modifier = Modifier.fillMaxWidth().border(1.dp, color.copy(alpha = if (outlined) 0.8f else 0.2f), RoundedCornerShape(13.dp)).clickable { onClick() }
-    ) {
-        Text(title, color = if (outlined) color else Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 17.dp, vertical = 14.dp))
+    Framed(if (danger) R.drawable.row_wanted else R.drawable.button_back, Modifier.fillMaxWidth().padding(vertical = 3.dp).height(58.dp).clickable { onClick() }) {
+        Text(title, color = if (outlined) Cream else Gold, fontSize = 21.sp, textAlign = TextAlign.Center)
     }
 }
-
-@Composable
-private fun fieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedTextColor = Cream, unfocusedTextColor = Cream,
-    focusedBorderColor = Gold, unfocusedBorderColor = Panel2,
-    focusedLabelColor = Gold, unfocusedLabelColor = Muted,
-    cursorColor = Gold
-)
