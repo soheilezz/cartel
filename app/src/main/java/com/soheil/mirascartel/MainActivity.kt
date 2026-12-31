@@ -31,6 +31,13 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.LayoutDirection
 import kotlin.random.Random
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
@@ -54,10 +61,18 @@ private val Green = Color(0xFF3D9B70)
 private val Cream = Color(0xFFF1E9D9)
 private val Muted = Color(0xFF9AA3B1)
 private val Lalezar = FontFamily(Font(R.font.lalezar))
+// black lettering with a light halo so it stays readable on the red and green frames
+private val OnFrame = TextStyle(fontFamily = Lalezar, shadow = Shadow(Color(0xCCFFE9A8), Offset.Zero, 14f))
 
 private data class Role(val title: String, val team: String, val description: String)
 private data class Player(val name: String, val role: Role)
 private data class Mission(val number: Int, val size: Int)
+private data class Snap(
+    val phase: String, val mission: Int, val dealer: Int, val receiver: Int, val escort1: Int, val escort2: Int,
+    val members: List<Int>, val cards: Map<Int, String>, val cardIndex: Int, val wanted: Set<Int>,
+    val cartel: Int, val mexico: Int, val shotUsed: Boolean, val shotMessage: String, val out: Int,
+    val skipped: Boolean, val status: String, val winner: String
+)
 
 private val roles = listOf(
     Role("پابلو", "کارتل", "رئیس کارتل. در شب اول دو نفر از سه مکزیکی را می‌شناسد."),
@@ -85,7 +100,12 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun CartelApp() {
     var page by remember { mutableStateOf("home") }
-    var names by remember { mutableStateOf(List(8) { "" }) }
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("cartel", Context.MODE_PRIVATE) }
+    var names by remember {
+        val saved = prefs.getString("names", "").orEmpty().split("\n")
+        mutableStateOf(List(8) { saved.getOrElse(it) { "" } })
+    }
     var players by remember { mutableStateOf<List<Player>>(emptyList()) }
     var revealIndex by remember { mutableIntStateOf(0) }
     var missionIndex by remember { mutableIntStateOf(0) }
@@ -107,6 +127,8 @@ private fun CartelApp() {
     var statusMessage by remember { mutableStateOf("") }
     var winner by remember { mutableStateOf("") }
     var order by remember { mutableStateOf(List(8) { it }) }
+    var santosOut by remember { mutableIntStateOf(-1) }
+    var history by remember { mutableStateOf<List<Snap>>(emptyList()) }
     var beforeShot by remember { mutableStateOf("receiver") }
 
     val currentMission = missions.getOrNull(missionIndex)
@@ -114,10 +136,34 @@ private fun CartelApp() {
     val receiver = players.getOrNull(receiverIndex)
     val yesVotes = votes.count { it }
 
+    LaunchedEffect(names, order) {
+        prefs.edit().putString("names", order.joinToString("\n") { names[it].replace("\n", " ") }).apply()
+    }
+
+    fun snap() = Snap(phase, missionIndex, dealerIndex, receiverIndex, dealerEscort, receiverEscort, missionMembers, cards, cardIndex,
+        wanted, cartelPoints, mexicoPoints, shotUsed, shotMessage, santosOut, skippedRound, statusMessage, winner)
+    fun remember_(s: Snap = snap()) { history = history + s }
+    fun restore(s: Snap) {
+        phase = s.phase; missionIndex = s.mission; dealerIndex = s.dealer; receiverIndex = s.receiver
+        dealerEscort = s.escort1; receiverEscort = s.escort2; missionMembers = s.members; cards = s.cards; cardIndex = s.cardIndex
+        wanted = s.wanted; cartelPoints = s.cartel; mexicoPoints = s.mexico; shotUsed = s.shotUsed; shotMessage = s.shotMessage
+        santosOut = s.out; skippedRound = s.skipped; statusMessage = s.status; winner = s.winner
+    }
+    fun goBack() {
+        when (page) {
+            "setup", "rules" -> page = "home"
+            "reveal" -> { if (revealIndex > 0) revealIndex-- else page = "setup" }
+            else -> { if (page == "game" && phase == "shot") phase = beforeShot
+                else if (history.isNotEmpty()) { restore(history.last()); history = history.dropLast(1); page = "game" }
+                else if (page == "game") { revealIndex = 7; page = "reveal" }
+                else page = "home" }
+        }
+    }
+
     fun nextEligibleDealer(start: Int, currentWanted: Set<Int>, missionNo: Int): Int {
         for (step in 0 until 8) {
             val idx = (start + step) % 8
-            val blocked = currentWanted.contains(idx)
+            val blocked = currentWanted.contains(idx) || idx == santosOut
             if (!blocked) return idx
         }
         return start % 8
@@ -170,24 +216,8 @@ private fun CartelApp() {
                     modifier = Modifier.fillMaxWidth()) {
                     Text("میراث کارتل", color = Gold, fontSize = 34.sp)
                     Column(horizontalAlignment = Alignment.End) {
-                        if (page != "home") TextButton(onClick = {
-                            page = when (page) {
-                                "setup" -> "home"
-                                "reveal" -> "setup"
-                                "rules" -> if (players.isNotEmpty()) "home" else "home"
-                                "winner" -> "home"
-                                "game" -> when (phase) {
-                                    "receiver" -> "home"
-                                    "vote" -> { phase = "receiver"; "game" }
-                                    "escorts" -> { receiverEscort = -1; dealerEscort = -1; phase = "vote"; "game" }
-                                    "shot" -> { phase = beforeShot; "game" }
-                                    "cards" -> { receiverEscort = -1; dealerEscort = -1; cards = emptyMap(); cardIndex = 0; phase = "escorts"; "game" }
-                                    "result" -> "game"
-                                    else -> "home"
-                                }
-                                else -> "home"
-                            }
-                        }) { Text("‹ بازگشت", color = Gold) }
+                        BackHandler(enabled = page != "home") { goBack() }
+                        if (page != "home") TextButton(onClick = { goBack() }) { Text("‹ بازگشت", color = Gold, fontSize = 18.sp) }
                     }
                 }
                 Spacer(Modifier.height(14.dp))
@@ -206,7 +236,6 @@ private fun CartelApp() {
                         Text("شش عملیات. هشت بازیکن. یک خیانتکار در هر سایه.", color = Muted, fontSize = 14.sp)
                         Spacer(Modifier.height(28.dp))
                         ActionButton("شروع بازی جدید", "START NEW OPERATION") {
-                            names = List(8) { "" }
                             players = emptyList(); winner = ""; cartelPoints = 0; mexicoPoints = 0; shotUsed = false
                             page = "setup"
                         }
@@ -217,7 +246,7 @@ private fun CartelApp() {
                         }
                         ActionButton("قوانین بازی", "FIELD MANUAL", outlined = true) { page = "rules" }
                         Spacer(Modifier.weight(1f))
-                        Text("LOCAL PASS & PLAY  •  یک گوشی برای همه", color = Muted, fontSize = 10.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+                        Credit()
                     }
                     "setup" -> {
                         Header("فهرست بازیکنان", "نام هر هشت بازیکن را وارد کنید")
@@ -254,7 +283,7 @@ private fun CartelApp() {
                             shown = false
                             if (revealIndex == 7) {
                                 wanted = emptySet(); cartelPoints = 0; mexicoPoints = 0; shotUsed = false
-                                winner = ""; shotMessage = ""
+                                winner = ""; shotMessage = ""; santosOut = -1; history = emptyList()
                                 beginMission(0, Random.nextInt(8), emptySet())
                             } else revealIndex++
                         }
@@ -282,17 +311,19 @@ private fun CartelApp() {
                             "vote" -> {
                                 Text("رأی‌گیری برای تأیید DEALER و RECEIVER", color = Cream, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                                 Text("دیلر: ${dealer?.name}  |  رسیور: ${receiver?.name}", color = Gold, fontSize = 13.sp)
-                                Text("تعداد رأی موافق را وارد کن؛ حد نصاب ۵ از ۸ است.", color = Muted, fontSize = 12.sp)
+                                val alive = if (santosOut >= 0) 7 else 8
+                                Text("تعداد رأی موافق را وارد کن؛ حد نصاب ۴ از $alive است.", color = Muted, fontSize = 12.sp)
                                 var voteCount by remember(missionIndex, receiverIndex) { mutableIntStateOf(0) }
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                                     TextButton(onClick = { voteCount = (voteCount - 1).coerceAtLeast(0) }) { Text("−", color = Gold, fontSize = 28.sp) }
                                     Text("$voteCount", color = Cream, fontSize = 38.sp, fontWeight = FontWeight.Black)
-                                    TextButton(onClick = { voteCount = (voteCount + 1).coerceAtMost(8) }) { Text("+", color = Gold, fontSize = 28.sp) }
+                                    TextButton(onClick = { voteCount = (voteCount + 1).coerceAtMost(alive) }) { Text("+", color = Gold, fontSize = 28.sp) }
                                 }
-                                Text(if (voteCount >= 5) "رأی کافی است" else "کمتر از نصف + یک؛ عملیات رد می‌شود", color = if (voteCount >= 5) Green else Red, fontSize = 12.sp)
+                                Text(if (voteCount >= 4) "رأی کافی است" else "کمتر از نصف؛ عملیات رد می‌شود", color = if (voteCount >= 4) Green else Red, fontSize = 12.sp)
                                 Spacer(Modifier.height(12.dp))
                                 ActionButton("ثبت رأی‌ها", "CONFIRM VOTE") {
-                                    if (voteCount >= 5) phase = "escorts"
+                                    remember_()
+                                    if (voteCount >= 4) phase = "escorts"
                                     else {
                                         skippedRound = true
                                         dealerIndex = nextEligibleDealer((dealerIndex + 1) % 8, wanted, missionIndex + 1)
@@ -323,26 +354,28 @@ private fun CartelApp() {
                                     val firstIsTheft = remember(idx, cardIndex) { Random.nextBoolean() }
                                     listOf(firstIsTheft, !firstIsTheft).forEach { theft ->
                                         Framed(R.drawable.frame_yellow, Modifier.fillMaxWidth().padding(bottom = 16.dp).height(130.dp).clickable {
+                                            remember_()
                                             cards = cards + (idx to if (theft) "سرقت" else "موفق")
                                             cardIndex++
                                             if (cardIndex >= missionMembers.size) finishMission()
                                         }) {
-                                            Text(if (theft) "سرقت محموله" else "ارسال موفق", color = if (theft) Color(0xFF9E0B12) else Color(0xFF0B5D2A), fontSize = 36.sp, style = TextStyle(fontFamily = Lalezar), modifier = Modifier.padding(top = 10.dp))
+                                            Text(if (theft) "سرقت محموله" else "ارسال موفق", color = Color.Black, fontSize = 36.sp, style = OnFrame, modifier = Modifier.padding(top = 10.dp))
                                         }
                                     }
                                 }
                             }
                             "result" -> {
                                 val stolen = cards.values.any { it == "سرقت" }
-                                if (!skippedRound) Framed(if (stolen) R.drawable.row_wanted else R.drawable.frame_green, Modifier.fillMaxWidth().height(120.dp)) {
-                                    Text(if (stolen) "☠ سرقت محموله" else "✔ ارسال موفق", color = if (stolen) Color(0xFFFF5A4D) else Color(0xFF8CFF8F), fontSize = 34.sp)
+                                if (!skippedRound) Framed(if (stolen) R.drawable.frame_red else R.drawable.frame_green, Modifier.fillMaxWidth().height(130.dp)) {
+                                    Text(if (stolen) "سرقت محموله" else "ارسال موفق", color = Color.Black, fontSize = 36.sp, style = OnFrame, modifier = Modifier.padding(top = 8.dp))
                                 }
                                 Text(statusMessage, color = Gold, fontSize = 19.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                                 Text(if (skippedRound) "این عملیات بدون تشکیل تیم رد شد؛ وضعیت تحت تعقیب تغییری نکرد." else "اعضای این عملیات برای عملیات بعد تحت تعقیب ثبت می‌شوند.", color = Muted, fontSize = 12.sp)
                                 if (winner.isNotBlank()) {
                                     ActionButton("اعلام برنده", "CASE CLOSED") { page = "winner" }
                                 } else {
-                                    ActionButton("عملیات بعدی", "NEXT OPERATION") {
+                                    ActionButton("عملیات بعدی") {
+                                        remember_()
                                         if (missionIndex < 5) beginMission(missionIndex + 1, if (skippedRound) dealerIndex else (dealerIndex + 1) % 8, wanted)
                                         else page = "winner"
                                     }
@@ -352,14 +385,15 @@ private fun CartelApp() {
                         if (phase != "cards") {
                             val santos = players.indexOfFirst { it.role.title == "سانتوس" }
                             val selectable = players.indices.filter { i ->
-                                when (phase) {
+                                i != santosOut && when (phase) {
                                     "receiver" -> i != dealerIndex && i !in wanted
-                                    "escorts" -> i != dealerIndex && i != receiverIndex && i != receiverEscort && i !in wanted
+                                    "escorts" -> i != dealerIndex && i != receiverIndex && i != receiverEscort
                                     "shot" -> i != santos
                                     else -> false
                                 }
                             }.toSet()
-                            PlayerGrid(players, selectable, wanted, dealerIndex, receiverIndex, receiverEscort, dealerEscort) { idx ->
+                            PlayerGrid(players, selectable, wanted, santosOut, dealerIndex, receiverIndex, receiverEscort, dealerEscort) { idx ->
+                                remember_(if (phase == "shot") snap().copy(phase = beforeShot) else snap())
                                 when (phase) {
                                     "receiver" -> { receiverIndex = idx; votes = List(8) { false }; phase = "vote" }
                                     "escorts" -> if ((currentMission?.size ?: 3) == 3) {
@@ -378,8 +412,18 @@ private fun CartelApp() {
                                         if (players[idx].role.title == "پابلو") {
                                             winner = "مکزیکی‌ها"; shotMessage = "شلیک به پابلو موفق بود."; phase = "shotResult"
                                         } else {
-                                            shotMessage = "شلیک اشتباه بود؛ بازی ادامه دارد."
-                                            phase = beforeShot
+                                            santosOut = santos
+                                            shotMessage = "شلیک اشتباه بود؛ سانتوس از بازی حذف شد و بازی ۷ نفره ادامه دارد."
+                                            val team = listOf(dealerIndex, receiverIndex, dealerEscort, receiverEscort)
+                                            if (beforeShot == "receiver" && dealerIndex == santos) {
+                                                dealerIndex = nextEligibleDealer((santos + 1) % 8, wanted, missionIndex + 1)
+                                                phase = "receiver"
+                                            } else if (beforeShot != "result" && santos in team) {
+                                                if (dealerIndex == santos) dealerIndex = nextEligibleDealer((santos + 1) % 8, wanted, missionIndex + 1)
+                                                receiverIndex = -1; dealerEscort = -1; receiverEscort = -1
+                                                missionMembers = emptyList(); cards = emptyMap(); cardIndex = 0
+                                                phase = "receiver"
+                                            } else phase = beforeShot
                                         }
                                     }
                                 }
@@ -395,14 +439,14 @@ private fun CartelApp() {
                                 "۸ بازیکن: ۵ نفر کارتل و ۳ نفر مکزیکی.",
                                 "ترتیب عملیات‌ها: ۳، ۳، ۳، ۴، ۳ و ۴ نفر.",
                                 "اولین DEALER به‌صورت تصادفی از بین ۸ بازیکن انتخاب می‌شود؛ ترتیب بازی از همان نفر ادامه دارد.",
-                                "DEALER یک RECEIVER معرفی می‌کند؛ سپس تعداد رأی موافق وارد می‌شود. حد نصاب ۵ رأی از ۸ است.",
+                                "DEALER یک RECEIVER معرفی می‌کند؛ سپس تعداد رأی موافق وارد می‌شود. حد نصاب ۴ رأی از ۸ است.",
                                 "اگر رأی به حد نصاب نرسد، عملیات رد می‌شود، محافظ انتخاب نمی‌شود و DEALER به نفر بعدی مجاز می‌رسد.",
                                 "پس از تأیید، در عملیات سه‌نفره RECEIVER یک محافظ انتخاب می‌کند.",
                                 "در عملیات چهارم RECEIVER یک محافظ و DEALER یک محافظ انتخاب می‌کنند؛ محافظ‌ها رأی‌گیری ندارند.",
-                                "اعضای تیم عملیات قبلی تحت تعقیب‌اند. در عملیات دوم و سوم، افراد تحت تعقیب نمی‌توانند DEALER یا RECEIVER شوند؛ در عملیات چهارم DEALER نمی‌تواند تحت تعقیب باشد.",
-                                "افراد تحت تعقیب در فهرست با نشان قرمز WANTED دیده می‌شوند و قابل انتخاب نیستند.",
+                                "اعضای تیم عملیات قبلی تحت تعقیب‌اند و نمی‌توانند DEALER یا RECEIVER شوند؛ فقط به‌عنوان محافظ قابل انتخاب‌اند.",
+                                "افراد تحت تعقیب با نشان WANTED دیده می‌شوند.",
                                 "جای نمایش دو کارت ارسال و سرقت در هر نوبت به‌صورت تصادفی عوض می‌شود.",
-                                "سانتوس در هر مرحله می‌تواند از گزینه شلیک استفاده کند؛ شلیک درست به پابلو برد فوری مکزیکی‌هاست.",
+                                "سانتوس یک بار شلیک دارد؛ اگر پابلو را بزند مکزیکی‌ها برنده‌اند، وگرنه سانتوس حذف می‌شود و بازی ۷ نفره ادامه دارد.",
                                 "هر کارت سرقت، امتیاز را به مکزیکی‌ها می‌دهد؛ فقط وقتی همه کارت‌ها موفق باشند، کارتل امتیاز می‌گیرد.",
                                 "۴ امتیاز کارتل یا ۳ امتیاز مکزیکی‌ها بازی را تمام می‌کند. سانتوس با شلیک درست به پابلو فوراً برنده می‌شود."
                             )
@@ -449,6 +493,25 @@ private fun ScoreStrip(cartel: Int, mexico: Int) {
         // RTL: the first child is on the right
         TeamCard(R.drawable.logo_mexico, "MEXICO", mexico, 3, R.drawable.card_mexico, Modifier.weight(1f))
         TeamCard(R.drawable.logo_cartel, "CARTEL", cartel, 4, R.drawable.card_cartel, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun Credit() {
+    val context = LocalContext.current
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("Soheil Ezzati", color = Gold, fontSize = 20.sp)
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable {
+            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://instagram.com/soheil_ezzati"))) }
+        }.padding(6.dp)) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.PhotoCamera, "Instagram", tint = Cream, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("@soheil_ezzati", color = Cream, fontSize = 16.sp)
+                }
+            }
+        }
     }
 }
 
@@ -526,7 +589,7 @@ private fun DragNames(names: List<String>, order: List<Int>, onName: (Int, Strin
 }
 
 @Composable
-private fun PlayerGrid(players: List<Player>, selectable: Set<Int>, wanted: Set<Int>, dealer: Int, receiver: Int, escort1: Int, escort2: Int, onSelect: (Int) -> Unit) {
+private fun PlayerGrid(players: List<Player>, selectable: Set<Int>, wanted: Set<Int>, out: Int, dealer: Int, receiver: Int, escort1: Int, escort2: Int, onSelect: (Int) -> Unit) {
     var peek by remember { mutableStateOf<Int?>(null) }
     val select by rememberUpdatedState(onSelect)
     val canSelect by rememberUpdatedState(selectable)
@@ -535,6 +598,7 @@ private fun PlayerGrid(players: List<Player>, selectable: Set<Int>, wanted: Set<
                     val player = players[i]
                     val tag = when {
                         peek == i -> player.role.title
+                        i == out -> "حذف شد"
                         i == dealer -> "دیلر"
                         i == receiver -> "رسیور"
                         i == escort1 || i == escort2 -> "محافظ"
@@ -553,10 +617,7 @@ private fun PlayerGrid(players: List<Player>, selectable: Set<Int>, wanted: Set<
                                 )
                             },
                     ) {
-                        Box(Modifier.align(Alignment.CenterStart).padding(start = 26.dp).size(28.dp).border(1.dp, Gold, CircleShape), contentAlignment = Alignment.Center) {
-                            Text(if (i == dealer) "♛" else player.name.take(1), color = Gold, fontSize = 15.sp)
-                        }
-                        Text(player.name, color = if (i in wanted) Muted else Cream, fontSize = 19.sp, maxLines = 1)
+                        Text(player.name, color = if (i == out) Muted else Cream, fontSize = 19.sp, maxLines = 1)
                         if (tag.isNotEmpty()) Text(tag, color = tagColor, fontSize = 15.sp, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 30.dp))
                     }
         }
